@@ -3,9 +3,9 @@ import {
   buildCitations,
   buildGroundedSystemPrompt,
   buildLocalRagResponse,
-  retrieveRelevantChunks,
 } from '../lib/rag/retriever';
 import type { ChatApiResponse, ChatHistoryMessage } from '../lib/rag/types';
+import { logChatExchange, retrieveHybridChunks } from './ragDb';
 
 export interface ChatServerEnv {
   OPENROUTER_API_KEY?: string;
@@ -13,10 +13,12 @@ export interface ChatServerEnv {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   VITE_SITE_URL?: string;
+  DATABASE_URL?: string;
 }
 
 const chatRequestSchema = z.object({
   message: z.string().trim().min(1, 'Please enter a message.').max(1200, 'Message is too long.'),
+  sessionId: z.string().trim().max(120).optional(),
   history: z
     .array(
       z.object({
@@ -123,7 +125,7 @@ async function callGeminiDirect(
       contents,
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 600,
+        maxOutputTokens: 1500,
       },
     }),
   });
@@ -175,10 +177,11 @@ export async function handleChatRequest(
     };
   }
 
-  const { message, history } = parsed.data;
+  const { message, history, sessionId } = parsed.data;
+  const resolvedSessionId = sessionId || `anon-${clientIp}`;
 
-  // Step 1: Retrieve grounded chunks from Webnexora's knowledge base
-  const retrieved = retrieveRelevantChunks(message, 7);
+  // Step 1: Retrieve grounded chunks from Supabase Postgres + BM25 hybrid index
+  const { chunks: retrieved } = await retrieveHybridChunks(message, 7, env.DATABASE_URL);
   const citations = buildCitations(retrieved);
   const suggestedServiceSlug = retrieved[0]?.serviceSlug;
   const systemPrompt = buildGroundedSystemPrompt(retrieved);
@@ -203,6 +206,19 @@ export async function handleChatRequest(
           message,
           env.VITE_SITE_URL
         );
+
+        await logChatExchange({
+          databaseUrl: env.DATABASE_URL,
+          sessionId: resolvedSessionId,
+          userMessage: message,
+          assistantReply: result.reply,
+          mode: 'openrouter',
+          model: result.model,
+          citations,
+          retrievedCount: retrieved.length,
+          clientIp,
+        });
+
         return {
           status: 200,
           body: {
@@ -230,6 +246,19 @@ export async function handleChatRequest(
         history,
         message
       );
+
+      await logChatExchange({
+        databaseUrl: env.DATABASE_URL,
+        sessionId: resolvedSessionId,
+        userMessage: message,
+        assistantReply: result.reply,
+        mode: 'gemini',
+        model: result.model,
+        citations,
+        retrievedCount: retrieved.length,
+        clientIp,
+      });
+
       return {
         status: 200,
         body: {
@@ -249,6 +278,18 @@ export async function handleChatRequest(
 
   // Deterministic zero-hallucination Local RAG fallback
   const local = buildLocalRagResponse(message, retrieved);
+
+  await logChatExchange({
+    databaseUrl: env.DATABASE_URL,
+    sessionId: resolvedSessionId,
+    userMessage: message,
+    assistantReply: local.reply,
+    mode: 'local-rag',
+    citations: local.citations,
+    retrievedCount: retrieved.length,
+    clientIp,
+  });
+
   return {
     status: 200,
     body: {

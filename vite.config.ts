@@ -57,6 +57,7 @@ export default defineConfig(({ mode }) => {
                   GEMINI_API_KEY: env.GEMINI_API_KEY || process.env.GEMINI_API_KEY,
                   GEMINI_MODEL: env.GEMINI_MODEL || process.env.GEMINI_MODEL,
                   VITE_SITE_URL: env.VITE_SITE_URL || process.env.VITE_SITE_URL,
+                  DATABASE_URL: env.DATABASE_URL || process.env.DATABASE_URL,
                 });
 
                 sendJson(res, result.status, result.body);

@@ -70,6 +70,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
       GEMINI_MODEL: process.env.GEMINI_MODEL,
       VITE_SITE_URL: process.env.VITE_SITE_URL,
+      DATABASE_URL: process.env.DATABASE_URL,
     });
 
     writeJson(res, result.status, result.body);

@@ -3,6 +3,20 @@ import { buildLocalRagResponse, retrieveRelevantChunks } from '@/lib/rag/retriev
 import type { ChatApiResponse, ChatMessage, ChatMode } from '@/lib/rag/types';
 
 const STORAGE_KEY = 'webnexora_studio_chat_v1';
+const SESSION_KEY = 'webnexora_studio_session_v1';
+
+function getOrCreateSessionId(): string {
+  if (typeof window === 'undefined') return 'ssr-session';
+  try {
+    const existing = window.sessionStorage.getItem(SESSION_KEY);
+    if (existing) return existing;
+    const created = `wn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    window.sessionStorage.setItem(SESSION_KEY, created);
+    return created;
+  } catch {
+    return `wn-${Date.now().toString(36)}`;
+  }
+}
 
 const WELCOME_MESSAGE: ChatMessage = {
   id: 'welcome',
@@ -64,6 +78,7 @@ export function useStudioChat() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: trimmed,
+            sessionId: getOrCreateSessionId(),
             history: historyPayload,
           }),
         });
