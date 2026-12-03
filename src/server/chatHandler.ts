@@ -6,6 +6,7 @@ import {
 } from '../lib/rag/retriever';
 import type { ChatApiResponse, ChatHistoryMessage } from '../lib/rag/types';
 import { logChatExchange, retrieveHybridChunks } from './ragDb';
+import { checkRateLimit } from './rateLimit';
 
 export interface ChatServerEnv {
   OPENROUTER_API_KEY?: string;
@@ -14,6 +15,8 @@ export interface ChatServerEnv {
   GEMINI_MODEL?: string;
   VITE_SITE_URL?: string;
   DATABASE_URL?: string;
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
 }
 
 const chatRequestSchema = z.object({
@@ -30,25 +33,6 @@ const chatRequestSchema = z.object({
     .optional()
     .default([]),
 });
-
-// Simple in-memory IP rate limiter: 20 requests per minute per IP
-const RATE_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 20;
-const rateBucket = new Map<string, { count: number; resetAt: number }>();
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = rateBucket.get(ip);
-  if (!entry || entry.resetAt <= now) {
-    rateBucket.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  if (entry.count >= RATE_LIMIT_MAX) {
-    return true;
-  }
-  entry.count += 1;
-  return false;
-}
 
 async function callOpenRouter(
   apiKey: string,
@@ -156,7 +140,8 @@ export async function handleChatRequest(
   clientIp: string,
   env: ChatServerEnv
 ): Promise<{ status: number; body: ChatApiResponse }> {
-  if (isRateLimited(clientIp)) {
+  const rl = await checkRateLimit(`rl:chat:${clientIp}`, 20, 60, env);
+  if (rl.limited) {
     return {
       status: 429,
       body: {

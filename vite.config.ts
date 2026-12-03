@@ -74,6 +74,10 @@ export default defineConfig(({ mode }) => {
                       env.ADMIN_SESSION_SECRET || process.env.ADMIN_SESSION_SECRET,
                     DATABASE_URL: env.DATABASE_URL || process.env.DATABASE_URL,
                     NODE_ENV: env.NODE_ENV || process.env.NODE_ENV,
+                    UPSTASH_REDIS_REST_URL:
+                      env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_REDIS_REST_URL,
+                    UPSTASH_REDIS_REST_TOKEN:
+                      env.UPSTASH_REDIS_REST_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN,
                   },
                 });
 
@@ -103,6 +107,10 @@ export default defineConfig(({ mode }) => {
                   GEMINI_MODEL: env.GEMINI_MODEL || process.env.GEMINI_MODEL,
                   VITE_SITE_URL: env.VITE_SITE_URL || process.env.VITE_SITE_URL,
                   DATABASE_URL: env.DATABASE_URL || process.env.DATABASE_URL,
+                  UPSTASH_REDIS_REST_URL:
+                    env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_REDIS_REST_URL,
+                  UPSTASH_REDIS_REST_TOKEN:
+                    env.UPSTASH_REDIS_REST_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN,
                 });
 
                 sendJson(res, result.status, result.body);

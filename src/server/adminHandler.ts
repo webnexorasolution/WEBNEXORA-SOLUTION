@@ -5,6 +5,7 @@ import { getKnowledgeChunks } from '../lib/rag/knowledgeBase';
 import type { KnowledgeCategory } from '../lib/rag/types';
 import { getPgPool } from './db';
 import { ensureRagSchema, syncKnowledgeToPostgres } from './ragDb';
+import { checkRateLimit } from './rateLimit';
 
 export interface AdminServerEnv {
   ADMIN_EMAIL?: string;
@@ -12,6 +13,8 @@ export interface AdminServerEnv {
   ADMIN_SESSION_SECRET?: string;
   DATABASE_URL?: string;
   NODE_ENV?: string;
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
 }
 
 export interface AdminHandlerResult {
@@ -22,23 +25,6 @@ export interface AdminHandlerResult {
 
 const COOKIE_NAME = 'webnexora_admin_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
-
-// Rate limit login attempts: 10 attempts per 10 minutes per IP
-const LOGIN_WINDOW_MS = 10 * 60_000;
-const LOGIN_MAX_ATTEMPTS = 10;
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function isLoginRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-  if (!entry || entry.resetAt <= now) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-    return false;
-  }
-  if (entry.count >= LOGIN_MAX_ATTEMPTS) return true;
-  entry.count += 1;
-  return false;
-}
 
 function safeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -327,7 +313,8 @@ export async function handleAdminRequest(params: {
       };
     }
 
-    if (isLoginRateLimited(clientIp)) {
+    const rl = await checkRateLimit(`rl:admin-login:${clientIp}`, 10, 600, env);
+    if (rl.limited) {
       return {
         status: 429,
         body: {

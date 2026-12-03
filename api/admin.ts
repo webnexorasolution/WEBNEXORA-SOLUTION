@@ -91,6 +91,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ADMIN_SESSION_SECRET: process.env.ADMIN_SESSION_SECRET,
         DATABASE_URL: process.env.DATABASE_URL,
         NODE_ENV: process.env.NODE_ENV,
+        UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
+        UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
       },
     });
 

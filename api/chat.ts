@@ -71,6 +71,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       GEMINI_MODEL: process.env.GEMINI_MODEL,
       VITE_SITE_URL: process.env.VITE_SITE_URL,
       DATABASE_URL: process.env.DATABASE_URL,
+      UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
+      UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
     });
 
     writeJson(res, result.status, result.body);
