@@ -4,6 +4,7 @@ import { Home as HomeIcon, CircleUserRound, Layers3, BriefcaseBusiness, MessageC
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import ScrollToTop from './components/ScrollToTop';
+import ChatWidget from './components/chat/ChatWidget';
 import { captureUTMParams } from './utils/utmTracker';
 
 import Home from './pages/Home';
@@ -108,6 +109,7 @@ export default function App() {
       {!isAdmin && <Footer />}
       {!isAdmin && <MobileTabBar />}
       {!isAdmin && <ScrollTopBtn />}
+      {!isAdmin && <ChatWidget />}
       {!isAdmin && <CookieConsent />}
     </>
   );

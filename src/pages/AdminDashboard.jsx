@@ -29,14 +29,23 @@ import {
   Check,
   Globe,
   AlertTriangle,
+  BookOpen,
+  Bot,
+  RefreshCw,
 } from 'lucide-react';
 import inquiryService from '../services/inquiryService';
-import siteConfig from '../config/site';
 import './AdminDashboard.css';
 
-const DEFAULT_PASSCODE = import.meta.env.VITE_ADMIN_PASSCODE || 'webnexora2026';
-
 const STATUS_OPTIONS = ['New', 'Contacted', 'Proposal Sent', 'Converted', 'Archived'];
+const RAG_CATEGORIES = [
+  { value: 'faq', label: 'FAQ' },
+  { value: 'service', label: 'Service' },
+  { value: 'process', label: 'Process' },
+  { value: 'project', label: 'Portfolio / Project' },
+  { value: 'studio', label: 'Studio Info' },
+  { value: 'pricing', label: 'Pricing' },
+  { value: 'contact', label: 'Contact' },
+];
 
 // Custom status popover component
 function StatusDropdown({ status, onSelect }) {
@@ -112,15 +121,21 @@ function StatusDropdown({ status, onSelect }) {
 }
 
 export default function AdminDashboard() {
-  // Auth state
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    return localStorage.getItem('webnexora_admin_auth') === 'true';
-  });
+  // Server-verified session state
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [isConfigured, setIsConfigured] = useState(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [adminEmail, setAdminEmail] = useState('');
+  const [emailInput, setEmailInput] = useState('');
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
 
-  // Data state
+  // Active dashboard tab: leads | rag | chatlogs
+  const [activeWorkspace, setActiveWorkspace] = useState('leads');
+
+  // Leads CRM state
   const [inquiries, setInquiries] = useState([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -129,15 +144,70 @@ export default function AdminDashboard() {
   const [leadToDelete, setLeadToDelete] = useState(null);
   const [notification, setNotification] = useState('');
 
-  // Load inquiries
+  // RAG & Chat Logs state (Supabase)
+  const [dbConnected, setDbConnected] = useState(false);
+  const [ragStats, setRagStats] = useState({
+    ragDocumentsCount: 0,
+    customDocsCount: 0,
+    chatMessagesCount: 0,
+    uniqueSessionsCount: 0,
+  });
+  const [ragDocs, setRagDocs] = useState([]);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [ragSearch, setRagSearch] = useState('');
+  const [syncingRag, setSyncingRag] = useState(false);
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [docTitle, setDocTitle] = useState('');
+  const [docCategory, setDocCategory] = useState('faq');
+  const [docUrl, setDocUrl] = useState('/services');
+  const [docSection, setDocSection] = useState('STUDIO FAQ');
+  const [docKeywords, setDocKeywords] = useState('');
+  const [docContent, setDocContent] = useState('');
+
+  // Load local CRM inquiries
   const loadData = () => {
     setInquiries(inquiryService.getInquiries());
+  };
+
+  const loadRagOverview = async () => {
+    try {
+      const res = await fetch('/api/admin?action=overview', { credentials: 'include' });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setDbConnected(Boolean(data.dbConnected));
+        setRagStats(data.stats || {});
+        setRagDocs(data.ragDocuments || []);
+        setChatMessages(data.chatMessages || []);
+      } else if (res.status === 401) {
+        setIsAuthenticated(false);
+      }
+    } catch {
+      // Keep UI usable even if offline
+    }
   };
 
   useEffect(() => {
     loadData();
     const handleUpdate = () => loadData();
     window.addEventListener('webnexora_inquiry_updated', handleUpdate);
+
+    (async () => {
+      try {
+        const res = await fetch('/api/admin?action=session', { credentials: 'include' });
+        const data = await res.json();
+        setIsConfigured(data.configured !== false);
+        if (data.authenticated) {
+          setIsAuthenticated(true);
+          setAdminEmail(data.email || '');
+          await loadRagOverview();
+        }
+      } catch {
+        setAuthError('Unable to reach server authentication endpoint.');
+      } finally {
+        setCheckingSession(false);
+      }
+    })();
+
     return () => window.removeEventListener('webnexora_inquiry_updated', handleUpdate);
   }, []);
 
@@ -146,33 +216,115 @@ export default function AdminDashboard() {
     setTimeout(() => setNotification(''), 4000);
   };
 
-  // Login handler with flexible matching for agency passkeys
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    const entered = (passcode || '').trim().toLowerCase();
-    const envPasscode = (import.meta.env.VITE_ADMIN_PASSCODE || '').trim().toLowerCase();
-    
-    // Accept standard agency passkeys
-    const acceptedKeys = [
-      'webnexora2026',
-      'webnexora@2026',
-      'admin2026',
-      envPasscode,
-    ].filter(Boolean);
-
-    if (acceptedKeys.includes(entered)) {
+    setAuthError('');
+    setLoggingIn(true);
+    try {
+      const res = await fetch('/api/admin?action=login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          email: emailInput.trim(),
+          password: passcode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setAuthError(data.error || 'Invalid admin email or password.');
+        return;
+      }
       setIsAuthenticated(true);
-      localStorage.setItem('webnexora_admin_auth', 'true');
-      setAuthError('');
+      setAdminEmail(data.email || emailInput.trim());
+      setPasscode('');
+      await loadRagOverview();
       showNotification('Welcome to Webnexora Solution Admin Console');
-    } else {
-      setAuthError('Invalid passcode. Please enter the correct agency passkey.');
+    } catch {
+      setAuthError('Could not connect to /api/admin authentication server.');
+    } finally {
+      setLoggingIn(false);
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await fetch('/api/admin?action=logout', {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
     setIsAuthenticated(false);
-    localStorage.removeItem('webnexora_admin_auth');
+    setAdminEmail('');
+    setRagDocs([]);
+    setChatMessages([]);
+  };
+
+  const handleSyncRag = async () => {
+    setSyncingRag(true);
+    try {
+      const res = await fetch('/api/admin?action=sync-docs', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        showNotification(`Synced ${data.syncedCount} knowledge chunks to Supabase`);
+        await loadRagOverview();
+      } else {
+        showNotification(data.error || 'Failed to sync knowledge base');
+      }
+    } finally {
+      setSyncingRag(false);
+    }
+  };
+
+  const handleAddRagDoc = async (e) => {
+    e.preventDefault();
+    setSavingDoc(true);
+    try {
+      const keywords = docKeywords
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const res = await fetch('/api/admin?action=add-doc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          title: docTitle.trim(),
+          category: docCategory,
+          url: docUrl.trim(),
+          sectionLabel: docSection.trim(),
+          keywords,
+          content: docContent.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setDocTitle('');
+        setDocKeywords('');
+        setDocContent('');
+        showNotification('Added knowledge document to Supabase RAG');
+        await loadRagOverview();
+      } else {
+        showNotification(data.error || 'Failed to add document');
+      }
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const handleDeleteRagDoc = async (id) => {
+    const res = await fetch(`/api/admin?action=delete-doc&id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      showNotification(`Deleted RAG chunk "${id}"`);
+      await loadRagOverview();
+    } else {
+      showNotification(data.error || 'Failed to delete document');
+    }
   };
 
   // Status update
@@ -240,6 +392,28 @@ export default function AdminDashboard() {
     return { total, newCount, convertedCount, convRate };
   }, [inquiries]);
 
+  const filteredRagDocs = useMemo(() => {
+    const q = ragSearch.trim().toLowerCase();
+    if (!q) return ragDocs;
+    return ragDocs.filter(
+      (d) =>
+        d.title.toLowerCase().includes(q) ||
+        d.category.toLowerCase().includes(q) ||
+        d.content.toLowerCase().includes(q) ||
+        d.url.toLowerCase().includes(q)
+    );
+  }, [ragDocs, ragSearch]);
+
+  if (checkingSession) {
+    return (
+      <div className="admin-auth-screen">
+        <div className="admin-auth-card glass-card">
+          <p>Verifying Webnexora Admin Session...</p>
+        </div>
+      </div>
+    );
+  }
+
   // LOGIN SCREEN
   if (!isAuthenticated) {
     return (
@@ -257,11 +431,36 @@ export default function AdminDashboard() {
           </div>
 
           <h2>Agency Admin Access</h2>
-          <p>Encrypted command console for managing client inquiries, proposals, and pipeline leads.</p>
+          <p>Encrypted command console for managing client inquiries, RAG knowledge, and AI chat logs.</p>
+
+          {!isConfigured && (
+            <div className="auth-error-msg" style={{ marginBottom: '14px' }}>
+              Set ADMIN_EMAIL and ADMIN_PASSWORD in your environment variables to enable login.
+            </div>
+          )}
 
           <form onSubmit={handleLogin} className="admin-login-form">
             <div className="auth-field">
-              <label htmlFor="admin-passcode">Security Passcode</label>
+              <label htmlFor="admin-email">Admin Email</label>
+              <div className="auth-input-wrapper">
+                <span className="auth-input-icon">
+                  <Mail size={17} />
+                </span>
+                <input
+                  id="admin-email"
+                  type="email"
+                  placeholder="admin@webnexora.com"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  autoComplete="email"
+                  autoFocus
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="auth-field">
+              <label htmlFor="admin-passcode">Admin Password</label>
               <div className="auth-input-wrapper">
                 <span className="auth-input-icon">
                   <KeyRound size={17} />
@@ -272,14 +471,14 @@ export default function AdminDashboard() {
                   placeholder="••••••••••••"
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
-                  autoFocus
+                  autoComplete="current-password"
                   required
                 />
                 <button
                   type="button"
                   className="auth-eye-btn"
                   onClick={() => setShowPasscode(!showPasscode)}
-                  title={showPasscode ? 'Hide passkey' : 'Show passkey'}
+                  title={showPasscode ? 'Hide password' : 'Show password'}
                   tabIndex={-1}
                 >
                   {showPasscode ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -289,8 +488,8 @@ export default function AdminDashboard() {
 
             {authError && <div className="auth-error-msg">{authError}</div>}
 
-            <button type="submit" className="btn btn-primary auth-btn">
-              <span>Unlock Admin Console</span>
+            <button type="submit" className="btn btn-primary auth-btn" disabled={loggingIn}>
+              <span>{loggingIn ? 'Authenticating...' : 'Unlock Admin Console'}</span>
               <ArrowUpRight size={17} />
             </button>
           </form>
@@ -335,6 +534,7 @@ export default function AdminDashboard() {
           </div>
 
           <div className="admin-topbar-actions">
+            {adminEmail && <span className="admin-user-chip">{adminEmail}</span>}
             <button className="admin-btn-secondary" onClick={handleExport} title="Export CSV">
               <Download size={15} /> Export CSV
             </button>
@@ -352,6 +552,51 @@ export default function AdminDashboard() {
 
       {/* MAIN CONTAINER */}
       <main className="admin-main-container">
+        {/* WORKSPACE SWITCHER: LEADS | RAG KNOWLEDGE | AI CHAT LOGS */}
+        <div className="admin-workspace-tabs">
+          <button
+            type="button"
+            className={`ws-tab ${activeWorkspace === 'leads' ? 'active' : ''}`}
+            onClick={() => setActiveWorkspace('leads')}
+          >
+            <Inbox size={15} />
+            <span>Leads CRM ({inquiries.length})</span>
+          </button>
+          <button
+            type="button"
+            className={`ws-tab ${activeWorkspace === 'rag' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveWorkspace('rag');
+              void loadRagOverview();
+            }}
+          >
+            <BookOpen size={15} />
+            <span>RAG Knowledge ({ragStats.ragDocumentsCount})</span>
+          </button>
+          <button
+            type="button"
+            className={`ws-tab ${activeWorkspace === 'chatlogs' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveWorkspace('chatlogs');
+              void loadRagOverview();
+            }}
+          >
+            <Bot size={15} />
+            <span>AI Chat Logs ({ragStats.chatMessagesCount})</span>
+          </button>
+          <button
+            type="button"
+            className="ws-sync-btn"
+            disabled={syncingRag || !dbConnected}
+            onClick={handleSyncRag}
+          >
+            <RefreshCw size={14} />
+            <span>{syncingRag ? 'Syncing...' : dbConnected ? 'Sync Site to Supabase' : 'DB Offline'}</span>
+          </button>
+        </div>
+
+        {activeWorkspace === 'leads' && (
+          <>
         {/* KPI OVERVIEW CARDS */}
         <div className="admin-kpi-grid">
           <div className="admin-kpi-card bento-card">
@@ -626,6 +871,174 @@ export default function AdminDashboard() {
             </div>
           )}
         </div>
+          </>
+        )}
+
+        {activeWorkspace === 'rag' && (
+          <div className="rag-admin-grid">
+            <form className="bento-card rag-add-card" onSubmit={handleAddRagDoc}>
+              <h3>+ Add Knowledge Document</h3>
+              <p className="rag-sub">
+                Saved to Supabase <code>rag_documents</code> and immediately cited by Webnexora AI.
+              </p>
+
+              <label>
+                Title
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Custom Web App Pricing & Timeline"
+                  value={docTitle}
+                  onChange={(e) => setDocTitle(e.target.value)}
+                />
+              </label>
+
+              <div className="rag-form-row">
+                <label>
+                  Category
+                  <select value={docCategory} onChange={(e) => setDocCategory(e.target.value)}>
+                    {RAG_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Target Route
+                  <input
+                    type="text"
+                    required
+                    placeholder="/services"
+                    value={docUrl}
+                    onChange={(e) => setDocUrl(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="rag-form-row">
+                <label>
+                  Section Label
+                  <input
+                    type="text"
+                    required
+                    placeholder="STUDIO FAQ"
+                    value={docSection}
+                    onChange={(e) => setDocSection(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Keywords (comma separated)
+                  <input
+                    type="text"
+                    placeholder="pricing, timeline, app"
+                    value={docKeywords}
+                    onChange={(e) => setDocKeywords(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label>
+                Verified Knowledge Content
+                <textarea
+                  rows={5}
+                  required
+                  placeholder="Write factual details for the chatbot to retrieve..."
+                  value={docContent}
+                  onChange={(e) => setDocContent(e.target.value)}
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={savingDoc || !dbConnected}
+              >
+                {savingDoc ? 'Saving...' : 'Save to Supabase RAG'}
+              </button>
+            </form>
+
+            <div className="bento-card rag-list-card">
+              <div className="rag-list-top">
+                <h3>Indexed Chunks ({filteredRagDocs.length})</h3>
+                <input
+                  type="text"
+                  placeholder="Filter knowledge chunks..."
+                  value={ragSearch}
+                  onChange={(e) => setRagSearch(e.target.value)}
+                />
+              </div>
+
+              <div className="rag-chunks-scroll">
+                {filteredRagDocs.map((doc) => (
+                  <div key={doc.id} className="rag-chunk-item">
+                    <div className="rag-chunk-meta">
+                      <span className={`rag-pill ${doc.isCustom ? 'custom' : ''}`}>
+                        {doc.isCustom ? 'CUSTOM' : 'BUILT-IN'}
+                      </span>
+                      <span className="rag-pill">{doc.category}</span>
+                      <Link to={doc.url} className="rag-route-link">
+                        {doc.url}
+                      </Link>
+                      {dbConnected && (
+                        <button
+                          type="button"
+                          className="rag-del-btn"
+                          onClick={() => void handleDeleteRagDoc(doc.id)}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                    <h4>{doc.title}</h4>
+                    <p>{doc.content}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeWorkspace === 'chatlogs' && (
+          <div className="bento-card rag-logs-card">
+            <div className="rag-list-top">
+              <h3>
+                Supabase Chat Logs ({chatMessages.length} recent · {ragStats.uniqueSessionsCount}{' '}
+                sessions)
+              </h3>
+              <button
+                type="button"
+                className="admin-btn-secondary"
+                onClick={() => void loadRagOverview()}
+              >
+                <RefreshCw size={14} /> Refresh
+              </button>
+            </div>
+
+            {chatMessages.length === 0 ? (
+              <p className="rag-empty">
+                No chatbot conversations logged yet. Ask Webnexora AI on the main site and refresh.
+              </p>
+            ) : (
+              <div className="rag-logs-list">
+                {chatMessages.map((msg) => (
+                  <div key={msg.id} className={`rag-log-row ${msg.role}`}>
+                    <div className="rag-log-meta">
+                      <span className={`rag-pill ${msg.role === 'assistant' ? 'custom' : ''}`}>
+                        {msg.role.toUpperCase()}
+                      </span>
+                      <span>SESSION: {msg.sessionId}</span>
+                      {msg.mode && <span className="rag-pill">{msg.mode}</span>}
+                      {msg.model && <span>{msg.model}</span>}
+                      <span>{new Date(msg.createdAt).toLocaleString()}</span>
+                    </div>
+                    <p>{msg.content}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </main>
 
       {/* DETAIL MODAL */}

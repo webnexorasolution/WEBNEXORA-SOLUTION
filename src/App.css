@@ -10,10 +10,10 @@
   scroll-margin-top: 90px;
 }
 
-/* Floating Scroll-to-Top Button */
+/* Floating Scroll-to-Top Button (shifted above bottom-right ChatWidget) */
 .scroll-top-btn {
   position: fixed;
-  bottom: 28px;
+  bottom: 92px;
   right: 26px;
   width: 46px;
   height: 46px;
