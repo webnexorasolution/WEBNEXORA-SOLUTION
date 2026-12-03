@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { handleChatRequest } from './src/server/chatHandler';
+import { handleAdminRequest } from './src/server/adminHandler';
 
 function readJsonBody(req: IncomingMessage, maxBytes = 20480): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -25,7 +26,10 @@ function readJsonBody(req: IncomingMessage, maxBytes = 20480): Promise<unknown> 
   });
 }
 
-function sendJson(res: ServerResponse, status: number, payload: unknown) {
+function sendJson(res: ServerResponse, status: number, payload: unknown, setCookie?: string) {
+  if (setCookie) {
+    res.setHeader('Set-Cookie', setCookie);
+  }
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(payload));
 }
@@ -41,7 +45,48 @@ export default defineConfig(({ mode }) => {
         name: 'api-middleware',
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
-            const urlPath = req.url?.split('?')[0];
+            const parsedUrl = new URL(req.url || '/', 'http://localhost');
+            const urlPath = parsedUrl.pathname;
+
+            if (urlPath === '/api/admin' && ['GET', 'POST', 'DELETE'].includes(req.method || '')) {
+              try {
+                const method = (req.method || 'GET').toUpperCase();
+                const action = parsedUrl.searchParams.get('action') || 'session';
+                const docIdParam = parsedUrl.searchParams.get('id') || undefined;
+                const body = method === 'POST' ? await readJsonBody(req, 65536) : undefined;
+                const clientIp =
+                  (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+                  req.socket?.remoteAddress ||
+                  'local';
+
+                const result = await handleAdminRequest({
+                  method,
+                  action,
+                  docIdParam,
+                  body,
+                  cookieHeader: req.headers.cookie,
+                  clientIp,
+                  isHttps: false,
+                  env: {
+                    ADMIN_EMAIL: env.ADMIN_EMAIL || process.env.ADMIN_EMAIL,
+                    ADMIN_PASSWORD: env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD,
+                    ADMIN_SESSION_SECRET:
+                      env.ADMIN_SESSION_SECRET || process.env.ADMIN_SESSION_SECRET,
+                    DATABASE_URL: env.DATABASE_URL || process.env.DATABASE_URL,
+                    NODE_ENV: env.NODE_ENV || process.env.NODE_ENV,
+                  },
+                });
+
+                sendJson(res, result.status, result.body, result.setCookie);
+              } catch (err) {
+                if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+                  sendJson(res, 413, { ok: false, error: 'Payload Too Large' });
+                } else {
+                  sendJson(res, 400, { ok: false, error: 'Invalid JSON request' });
+                }
+              }
+              return;
+            }
 
             if (urlPath === '/api/chat' && req.method === 'POST') {
               try {
